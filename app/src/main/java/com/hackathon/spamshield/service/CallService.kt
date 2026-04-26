@@ -15,6 +15,12 @@ import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import com.hackathon.spamshield.R
+import com.hackathon.spamshield.audio.AudioRecorder
+import com.hackathon.spamshield.stt.DeepgramSttClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class CallService : Service() {
 
@@ -25,18 +31,35 @@ class CallService : Service() {
 
     private lateinit var telephonyManager: TelephonyManager
     private var telephonyCallback: Any? = null
+    
+    private val serviceScope = CoroutineScope(Dispatchers.IO)
+    private val audioRecorder = AudioRecorder()
+    private val sttClient = DeepgramSttClient()
 
     override fun onCreate() {
         super.onCreate()
         telephonyManager = getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
         createNotificationChannel()
         registerCallListener()
+        
+        serviceScope.launch {
+            sttClient.transcriptFlow.collect { json ->
+                // Here we will eventually extract the transcript text from JSON
+                Log.d("CallService", "STT Result: $json")
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notification = createNotification()
         
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            startForeground(
+                NOTIFICATION_ID, 
+                notification, 
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            )
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 NOTIFICATION_ID, 
                 notification, 
@@ -51,6 +74,8 @@ class CallService : Service() {
 
     override fun onDestroy() {
         unregisterCallListener()
+        serviceScope.cancel()
+        audioRecorder.stopRecording()
         super.onDestroy()
     }
 
@@ -91,15 +116,40 @@ class CallService : Service() {
 
     private fun handleCallStateChange(state: Int) {
         val stateString = when (state) {
-            TelephonyManager.CALL_STATE_IDLE -> "IDLE"
-            TelephonyManager.CALL_STATE_RINGING -> "RINGING"
-            TelephonyManager.CALL_STATE_OFFHOOK -> "OFFHOOK"
+            TelephonyManager.CALL_STATE_IDLE -> {
+                stopStt()
+                "IDLE"
+            }
+            TelephonyManager.CALL_STATE_RINGING -> {
+                stopStt()
+                "RINGING"
+            }
+            TelephonyManager.CALL_STATE_OFFHOOK -> {
+                startStt()
+                "OFFHOOK"
+            }
             else -> "UNKNOWN"
         }
         Log.d("CallService", "Call State Changed: $stateString")
-        
-        // Update notification or notify other parts of the app
         updateNotification("Call Status: $stateString")
+    }
+
+    private fun startStt() {
+        serviceScope.launch {
+            sttClient.connect()
+            audioRecorder.startRecording { data ->
+                serviceScope.launch {
+                    sttClient.sendAudio(data)
+                }
+            }
+        }
+    }
+
+    private fun stopStt() {
+        audioRecorder.stopRecording()
+        serviceScope.launch {
+            sttClient.disconnect()
+        }
     }
 
     private fun createNotificationChannel() {
