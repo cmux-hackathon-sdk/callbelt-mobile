@@ -28,25 +28,37 @@ class DeepgramSttClient {
             return
         }
 
+        // 스펙 반영: model=nova-3, endpointing=false, smart_format=true
+        val fullUrl = "wss://api.deepgram.com/v1/listen?encoding=linear16&sample_rate=16000&channels=1&model=nova-3&language=ko&smart_format=true&endpointing=false"
+        Log.d("DeepgramSttClient", "Connecting to: $fullUrl")
+
         try {
             session = client.webSocketSession {
-                url("wss://api.deepgram.com/v1/listen?encoding=linear16&sample_rate=16000&channels=1&model=nova-2&language=ko")
+                url(fullUrl)
                 header(HttpHeaders.Authorization, "Token $apiKey")
             }
+            Log.d("DeepgramSttClient", "WebSocket connected successfully")
 
             CoroutineScope(Dispatchers.IO).launch {
                 try {
                     session?.let { currentSession ->
                         for (frame in currentSession.incoming) {
-                            if (frame is Frame.Text) {
-                                val text = frame.readText()
-                                Log.d("DeepgramSttClient", "Received: $text")
-                                _transcriptFlow.emit(text)
+                            when (frame) {
+                                is Frame.Text -> {
+                                    val text = frame.readText()
+                                    // 상세 로그: 스크립트의 jq 분석 구조와 매칭 확인용
+                                    Log.d("DeepgramSttClient", "Raw JSON: $text")
+                                    _transcriptFlow.emit(text)
+                                }
+                                is Frame.Close -> {
+                                    Log.d("DeepgramSttClient", "WebSocket Closed: ${frame.readReason()}")
+                                }
+                                else -> {}
                             }
                         }
                     }
                 } catch (e: Exception) {
-                    Log.e("DeepgramSttClient", "Error receiving: ${e.message}")
+                    Log.e("DeepgramSttClient", "Error in incoming loop: ${e.message}")
                 }
             }
         } catch (e: Exception) {
@@ -57,7 +69,12 @@ class DeepgramSttClient {
 
     suspend fun sendAudio(data: ByteArray) {
         try {
-            session?.send(Frame.Binary(true, data))
+            if (session != null && session?.isActive == true) {
+                // Log.v("DeepgramSttClient", "Sending audio chunk: ${data.size} bytes")
+                session?.send(Frame.Binary(true, data))
+            } else {
+                Log.w("DeepgramSttClient", "Cannot send audio: Session is null or not active")
+            }
         } catch (e: Exception) {
             Log.e("DeepgramSttClient", "Error sending audio: ${e.message}")
         }

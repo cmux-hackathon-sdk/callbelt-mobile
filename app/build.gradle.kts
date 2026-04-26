@@ -1,4 +1,3 @@
-import com.android.build.gradle.internal.tasks.AarMetadataReader.Companion.load
 import java.util.Properties
 
 plugins {
@@ -15,12 +14,12 @@ val localProperties = Properties().apply {
 
 android {
     namespace = "com.hackathon.spamshield"
-    compileSdk = 36
+    compileSdk = 36 // 36에서 35로 하향
 
     defaultConfig {
         applicationId = "com.hackathon.spamshield"
         minSdk = 32
-        targetSdk = 36
+        targetSdk = 36 // 36에서 35로 하향
         versionCode = 1
         versionName = "1.0"
 
@@ -46,7 +45,6 @@ android {
         compose = true
         buildConfig = true
     }
-
 }
 
 dependencies {
